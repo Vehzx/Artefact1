@@ -7,6 +7,9 @@ using UnityEngine.Events;
 // needs a collider (solid or trigger) so PlayerInteractor can find it
 public class Chest : MonoBehaviour, IInteractable
 {
+    // save ID automatically generated, duplicated chests get a new ID
+    [SerializeField] private string saveId;
+
     // chest slots
     [SerializeField, Min(1)] private int capacity = 12;
 
@@ -23,6 +26,7 @@ public class Chest : MonoBehaviour, IInteractable
     private InventoryToggle openedBy;
 
     public bool IsOpen => openedBy != null;
+    public string SaveId => saveId;
 
     // created on first use, same reason as InventoryHolder
     public Inventory Inventory
@@ -83,6 +87,45 @@ public class Chest : MonoBehaviour, IInteractable
                 Debug.LogWarning($"'{name}' is too small for its starting items, {leftover} {entry.item.DisplayName} did not fit", this);
         }
     }
+
+#if UNITY_EDITOR
+    // editor only, if chest is created, duplicated, edited or scene opens
+    private void OnValidate()
+    {
+        // IDs only matter for chests saved in the scene, not while playing
+        if (Application.isPlaying)
+            return;
+
+        // only real chests placed in a scene get an ID
+        if (!gameObject.scene.IsValid() || UnityEditor.SceneManagement.PrefabStageUtility.GetPrefabStage(gameObject) != null)
+            return;
+
+        // new chest, or a copy made by duplicating existing chest
+        if (string.IsNullOrEmpty(saveId) || IsDuplicateId())
+            GenerateNewSaveId();
+    }
+
+    private bool IsDuplicateId()
+    {
+        foreach (Chest other in FindObjectsByType<Chest>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            if (other != this && other.saveId == saveId)
+                return true;
+        }
+        return false;
+    }
+
+    [ContextMenu("Generate New Save ID")]
+    private void GenerateNewSaveId()
+    {
+        // GUIDs are random 128 bit values, large enough so two chests will never get the same one
+        saveId = Guid.NewGuid().ToString();
+
+        // tell unity the chest changed so the new ID is saved with the scene
+        UnityEditor.EditorUtility.SetDirty(this);
+        UnityEditor.PrefabUtility.RecordPrefabInstancePropertyModifications(this);
+    }
+#endif
 }
 
 // item + amount pair for filling chests in the inspector

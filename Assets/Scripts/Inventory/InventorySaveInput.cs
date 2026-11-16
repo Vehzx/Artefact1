@@ -2,19 +2,21 @@ using UnityEngine;
 
 public class InventorySaveInput : MonoBehaviour
 {
-    [SerializeField] private InventoryHolder holder;
+    [SerializeField] private SaveSystem saveSystem;
     [SerializeField] private KeyCode saveKey = KeyCode.F5;
     [SerializeField] private KeyCode loadKey = KeyCode.F9;
 
     private void Update()
     {
-        if (holder == null)
+        // nothing to call without a save system
+        if (saveSystem == null)
             return;
 
+        // true only on the frame the key is first pressed, so holding it does not save every frame
         if (Input.GetKeyDown(saveKey))
-            holder.Save();
+            saveSystem.Save();
 
         if (Input.GetKeyDown(loadKey))
-            holder.Load();
+            saveSystem.Load();
     }
 }
