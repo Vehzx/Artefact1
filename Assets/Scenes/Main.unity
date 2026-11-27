@@ -474,7 +474,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 628a2a3d33060dd4299b66ed0e2043e3, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::InventoryHolder
-  capacity: 20
+  gridWidth: 5
+  gridHeight: 4
   dropDistance: 1.2
   dropHeight: 1
   minDropDistance: 0.7
@@ -828,7 +829,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Chest
   saveId: efd818c0-e341-4412-a243-107c0d7a5f75
-  capacity: 12
+  gridWidth: 4
+  gridHeight: 3
   startingItems: []
   onOpened:
     m_PersistentCalls:
@@ -1760,7 +1762,7 @@ MonoBehaviour:
   m_CellSize: {x: 80, y: 80}
   m_Spacing: {x: 8, y: 8}
   m_Constraint: 1
-  m_ConstraintCount: 5
+  m_ConstraintCount: 4
 --- !u!114 &1054749682
 MonoBehaviour:
   m_ObjectHideFlags: 0

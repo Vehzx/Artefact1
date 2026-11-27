@@ -1,32 +1,109 @@
 using System;
+using System.Collections.Generic;
+using UnityEngine;
 
 public class Inventory
 {
-    private readonly ItemStack[] slots;
+    private readonly int width;
+    private readonly int height;
+    private readonly ItemStack[,] cells;
+    private readonly List<ItemStack> items = new List<ItemStack>();
 
     // instead of checking inventory every frame, UI listens to this
     public event Action Changed;
 
-    public int Capacity => slots.Length;
+    public int Width => width;
+    public int Height => height;
 
-    public Inventory(int capacity)
+    // total number of cells
+    public int Capacity => width * height;
+
+    // every stack in the inventory, once each
+    public IReadOnlyList<ItemStack> Items => items;
+
+    public Inventory(int width, int height)
     {
-        if (capacity <= 0)
-            throw new ArgumentOutOfRangeException(nameof(capacity), "Inventory capacity minimum must be 1");
+        if (width <= 0)
+            throw new ArgumentOutOfRangeException(nameof(width), "Inventory width minimum must be 1");
+        if (height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(height), "Inventory height minimum must be 1");
 
-        slots = new ItemStack[capacity];
+        this.width = width;
+        this.height = height;
+        cells = new ItemStack[width, height];
     }
 
-    // return stack in a slot, null if empty
+    // cells and indexes
+
+    public Vector2Int IndexToCell(int index) => new Vector2Int(index % width, index / width);
+
+    public int CellToIndex(Vector2Int cell) => cell.y * width + cell.x;
+
+    public bool IsInside(Vector2Int cell) => cell.x >= 0 && cell.y >= 0 && cell.x < width && cell.y < height;
+
+    // return the stack covering a cell, null if empty
+    public ItemStack GetAt(Vector2Int cell)
+    {
+        if (!IsInside(cell))
+            throw new ArgumentOutOfRangeException(nameof(cell));
+
+        return cells[cell.x, cell.y];
+    }
+
+    // same as GetAt but with an index, kept so the current UI still works
+    // a 1x2 item is returned for BOTH cells it covers
     public ItemStack GetSlot(int index)
     {
-        if (index < 0 || index >= slots.Length)
+        if (index < 0 || index >= Capacity)
             throw new ArgumentOutOfRangeException(nameof(index));
 
-        return slots[index];
+        return GetAt(IndexToCell(index));
     }
 
-    // add items, top up existing stacks then use empty slots
+    // true if the item fits with its top left cell at origin
+    // ignore lets a stack that is being moved not block itself
+    public bool CanPlace(ItemDefinition item, Vector2Int origin, ItemStack ignore = null)
+    {
+        if (item == null || !FitsInBounds(item.Size, origin))
+            return false;
+
+        Vector2Int size = item.Size;
+        for (int x = origin.x; x < origin.x + size.x; x++)
+        {
+            for (int y = origin.y; y < origin.y + size.y; y++)
+            {
+                ItemStack occupant = cells[x, y];
+                if (occupant != null && occupant != ignore)
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    // first space the item fits, scanning each column top to bottom then moving right
+    public bool TryFindSpace(ItemDefinition item, out Vector2Int origin)
+    {
+        for (int x = 0; x < width; x++)
+        {
+            for (int y = 0; y < height; y++)
+            {
+                var candidate = new Vector2Int(x, y);
+                if (CanPlace(item, candidate))
+                {
+                    origin = candidate;
+                    return true;
+                }
+            }
+        }
+
+        origin = default;
+        return false;
+    }
+
+    // adding and removing
+
+    // add items, top up existing stacks then place new stacks wherever they fit
     // return how many cannot be added
     public int Add(ItemDefinition item, int amount)
     {
@@ -37,11 +114,13 @@ public class Inventory
 
         int remaining = amount;
 
-        // first pass, fill stacks that are not full
-        for (int i = 0; i < slots.Length && remaining > 0; i++)
+        // first pass, fill stacks that are not full (multi cell items have max stack 1, so are always full)
+        foreach (ItemStack stack in items)
         {
-            ItemStack stack = slots[i];
-            if (stack != null && stack.Item == item && !stack.IsFull)
+            if (remaining <= 0)
+                break;
+
+            if (stack.Item == item && !stack.IsFull)
             {
                 int toAdd = Math.Min(remaining, stack.SpaceRemaining);
                 stack.Quantity += toAdd;
@@ -49,15 +128,12 @@ public class Inventory
             }
         }
 
-        // second pass, create new empty stacks
-        for (int i = 0; i < slots.Length && remaining > 0; i++)
+        // second pass, create new stacks in the first space each one fits
+        while (remaining > 0 && TryFindSpace(item, out Vector2Int origin))
         {
-            if (slots[i] == null)
-            {
-                int toAdd = Math.Min(remaining, item.MaxStack);
-                slots[i] = new ItemStack(item, toAdd);
-                remaining -= toAdd;
-            }
+            int toAdd = Math.Min(remaining, item.MaxStack);
+            Occupy(new ItemStack(item, toAdd), origin);
+            remaining -= toAdd;
         }
 
         if (remaining != amount)
@@ -66,81 +142,145 @@ public class Inventory
         return remaining;
     }
 
-    // remove up to an amount of items from a slot, return amount removed
-    public int RemoveFromSlot(int index, int amount)
+    // remove up to an amount from whatever covers the cell at index, return amount removed
+    public int RemoveFromSlot(int index, int amount) => Remove(GetSlot(index), amount);
+
+    // remove up to an amount from a stack, return amount removed
+    public int Remove(ItemStack stack, int amount)
     {
-        ItemStack stack = GetSlot(index);
-        if (stack == null || amount <= 0)
+        if (stack == null || amount <= 0 || !Holds(stack))
             return 0;
 
         int removed = Math.Min(amount, stack.Quantity);
         stack.Quantity -= removed;
 
+        // stack is empty, free up every cell it covered
         if (stack.Quantity == 0)
-            slots[index] = null;
+            Vacate(stack);
 
         Changed?.Invoke();
         return removed;
     }
 
-    // rearrange slots inside this inventory
-    public void MoveOrSwap(int from, int to) => Move(this, from, this, to);
+    // moving
 
-    public static void Move(Inventory fromInventory, int from, Inventory toInventory, int to)
+    // rearrange items inside this inventory
+    public bool MoveOrSwap(int from, int to) => Move(this, from, this, to);
+
+    // index version used by the current UI
+    // from = any cell the item covers, to = where the items top left cell should go
+    public static bool Move(Inventory fromInventory, int from, Inventory toInventory, int to)
+    {
+        if (fromInventory == null)
+            throw new ArgumentNullException(nameof(fromInventory));
+        if (toInventory == null)
+            throw new ArgumentNullException(nameof(toInventory));
+        if (to < 0 || to >= toInventory.Capacity)
+            throw new ArgumentOutOfRangeException(nameof(to));
+
+        return Move(fromInventory, fromInventory.GetSlot(from), toInventory, toInventory.IndexToCell(to));
+    }
+
+    // moves a stack so its top left cell is at targetOrigin
+    public static bool Move(Inventory fromInventory, ItemStack stack, Inventory toInventory, Vector2Int targetOrigin)
     {
         if (fromInventory == null)
             throw new ArgumentNullException(nameof(fromInventory));
         if (toInventory == null)
             throw new ArgumentNullException(nameof(toInventory));
 
-        ItemStack source = fromInventory.GetSlot(from);
-        ItemStack target = toInventory.GetSlot(to);
+        // since world isnt frozen while inventory open, the stack
+        // could have been emptied or removed mid drag, just ignore it
+        if (stack == null || !fromInventory.Holds(stack))
+            return false;
+
         bool sameInventory = fromInventory == toInventory;
 
-        // since world isnt frozen while inventory open, the source
-        // could have been emptied mid drag, just ignore it
-        // (FIXES source.Quantity throwing null reference)
-        if ((sameInventory && from == to) || source == null)
-            return;
+        // dropped back where it already is
+        if (sameInventory && targetOrigin == stack.Position)
+            return false;
 
-        // the target slot is empty, move items and empty the source slot
-        if (target == null)
+        // item would hang off the edge of the grid
+        if (!toInventory.FitsInBounds(stack.Size, targetOrigin))
+            return false;
+
+        // what is in the way at the target, ignoring the dragged stack itself
+        ItemStack other = toInventory.FindSingleOverlap(stack.Size, targetOrigin, stack, out bool blocked);
+
+        // more than one item in the way, cannot swap with two things at once
+        if (blocked)
+            return false;
+
+        // target area is empty, move the stack there
+        if (other == null)
         {
-            toInventory.slots[to] = source;
-            fromInventory.slots[from] = null;
+            fromInventory.Vacate(stack);
+            toInventory.Occupy(stack, targetOrigin);
         }
 
-        // if slot has same item and its stackable, merge until max stack, leave remainder on source slot
-        else if (target.Item == source.Item && !target.IsFull)
+        // same stackable item, merge until max stack, leave remainder where it was
+        else if (other.Item == stack.Item && !other.IsFull)
         {
-            int moved = Math.Min(source.Quantity, target.SpaceRemaining);
-            target.Quantity += moved;
-            source.Quantity -= moved;
+            int moved = Math.Min(stack.Quantity, other.SpaceRemaining);
+            other.Quantity += moved;
+            stack.Quantity -= moved;
 
-            if (source.Quantity == 0)
-                fromInventory.slots[from] = null;
+            if (stack.Quantity == 0)
+                fromInventory.Vacate(stack);
         }
 
-        // if a different item, or a full stack of the same item, simply swap the two slots
-        else
+        // a different item or a full stack of the same one, try to swap them
+        else if (!TrySwap(fromInventory, stack, toInventory, other, targetOrigin))
         {
-            toInventory.slots[to] = source;
-            fromInventory.slots[from] = target;
+            return false;
         }
 
         // both inventories changed, so both UIs need to redraw
         fromInventory.Changed?.Invoke();
         if (!sameInventory)
             toInventory.Changed?.Invoke();
+
+        return true;
     }
 
-    // total number of a given item across all slots
+    // dragged stack goes to targetOrigin, the other stack goes where the dragged one came from
+    // if either does not fit, both are put back as they were
+    private static bool TrySwap(Inventory fromInventory, ItemStack stack, Inventory toInventory, ItemStack other, Vector2Int targetOrigin)
+    {
+        Vector2Int stackOldOrigin = stack.Position;
+        Vector2Int otherOldOrigin = other.Position;
+
+        // lift both out of the grid so they do not block each other
+        fromInventory.Vacate(stack);
+        toInventory.Vacate(other);
+
+        if (toInventory.CanPlace(stack.Item, targetOrigin))
+        {
+            toInventory.Occupy(stack, targetOrigin);
+
+            if (fromInventory.CanPlace(other.Item, stackOldOrigin))
+            {
+                fromInventory.Occupy(other, stackOldOrigin);
+                return true;
+            }
+
+            // other item does not fit in the gap, undo the first placement
+            toInventory.Vacate(stack);
+        }
+
+        // put both back where they started
+        fromInventory.Occupy(stack, stackOldOrigin);
+        toInventory.Occupy(other, otherOldOrigin);
+        return false;
+    }
+
+    // total number of a given item across the whole inventory
     public int CountOf(ItemDefinition item)
     {
         int total = 0;
-        foreach (ItemStack stack in slots)
+        foreach (ItemStack stack in items)
         {
-            if (stack != null && stack.Item == item)
+            if (stack.Item == item)
                 total += stack.Quantity;
         }
         return total;
@@ -148,24 +288,22 @@ public class Inventory
 
     public void Clear()
     {
-        Array.Clear(slots, 0, slots.Length);
+        Array.Clear(cells, 0, cells.Length);
+        items.Clear();
         Changed?.Invoke();
     }
 
-    // convert to plain text so json utility can write it
+    // convert to plain data so json utility can write it
+    // index is the items top left cell
     public InventorySaveData ToSaveData()
     {
         var data = new InventorySaveData();
 
-        for (int i = 0; i < slots.Length; i++)
+        foreach (ItemStack stack in items)
         {
-            ItemStack stack = slots[i];
-            if (stack == null)
-                continue;
-
             data.slots.Add(new SlotSaveData
             {
-                index = i,
+                index = CellToIndex(stack.Position),
                 itemId = stack.Item.Id,
                 quantity = stack.Quantity
             });
@@ -175,7 +313,7 @@ public class Inventory
     }
 
     // replaces current contents with saved data
-    // skip any invalid entries and return them
+    // skip any invalid entries and return how many were skipped
     public int LoadFrom(InventorySaveData data, ItemRegistry registry)
     {
         if (data == null)
@@ -183,25 +321,102 @@ public class Inventory
         if (registry == null)
             throw new ArgumentNullException(nameof(registry));
 
-        Array.Clear(slots, 0, slots.Length);
+        Array.Clear(cells, 0, cells.Length);
+        items.Clear();
         int skipped = 0;
 
-        foreach (SlotSaveData saved in data.slots)
+        if (data.slots != null)
         {
-            bool validIndex = saved.index >= 0 && saved.index < slots.Length;
-
-            if (!validIndex || saved.quantity <= 0 || !registry.TryGet(saved.itemId, out ItemDefinition item))
+            foreach (SlotSaveData saved in data.slots)
             {
-                skipped++;
-                continue;
-            }
+                bool validIndex = saved.index >= 0 && saved.index < Capacity;
 
-            // never trust the save file to respect the stack limit. never again..
-            int quantity = Math.Min(saved.quantity, item.MaxStack);
-            slots[saved.index] = new ItemStack(item, quantity);
+                if (!validIndex || saved.quantity <= 0 || !registry.TryGet(saved.itemId, out ItemDefinition item))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                // item could hang off the grid or overlap another
+                Vector2Int origin = IndexToCell(saved.index);
+                if (!CanPlace(item, origin))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                // never trust the save file to respect the stack limit
+                int quantity = Math.Min(saved.quantity, item.MaxStack);
+                Occupy(new ItemStack(item, quantity), origin);
+            }
         }
 
         Changed?.Invoke();
         return skipped;
+    }
+
+    // true if a stack really is in this inventory (it could have been moved or removed mid drag)
+    private bool Holds(ItemStack stack) =>
+        IsInside(stack.Position) && cells[stack.Position.x, stack.Position.y] == stack;
+
+    // true if an item of this size placed at origin stays inside the grid
+    private bool FitsInBounds(Vector2Int size, Vector2Int origin) =>
+        origin.x >= 0 && origin.y >= 0 && origin.x + size.x <= width && origin.y + size.y <= height;
+
+    // returns the one stack an area overlaps, or null if it is empty
+    // blocked is true if the area overlaps two or more different stacks
+    private ItemStack FindSingleOverlap(Vector2Int size, Vector2Int origin, ItemStack ignore, out bool blocked)
+    {
+        ItemStack found = null;
+        blocked = false;
+
+        for (int x = origin.x; x < origin.x + size.x; x++)
+        {
+            for (int y = origin.y; y < origin.y + size.y; y++)
+            {
+                ItemStack occupant = cells[x, y];
+                if (occupant == null || occupant == ignore || occupant == found)
+                    continue;
+
+                if (found != null)
+                {
+                    blocked = true;
+                    return null;
+                }
+
+                found = occupant;
+            }
+        }
+
+        return found;
+    }
+
+    // put a stack into the grid with its top left at origin
+    private void Occupy(ItemStack stack, Vector2Int origin)
+    {
+        stack.Position = origin;
+
+        for (int x = origin.x; x < origin.x + stack.Size.x; x++)
+            for (int y = origin.y; y < origin.y + stack.Size.y; y++)
+                cells[x, y] = stack;
+
+        items.Add(stack);
+    }
+
+    // take a stack out of the grid, free every cell it covered
+    private void Vacate(ItemStack stack)
+    {
+        Vector2Int origin = stack.Position;
+
+        for (int x = origin.x; x < origin.x + stack.Size.x; x++)
+        {
+            for (int y = origin.y; y < origin.y + stack.Size.y; y++)
+            {
+                if (IsInside(new Vector2Int(x, y)) && cells[x, y] == stack)
+                    cells[x, y] = null;
+            }
+        }
+
+        items.Remove(stack);
     }
 }

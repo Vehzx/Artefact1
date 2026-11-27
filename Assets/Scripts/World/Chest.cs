@@ -10,8 +10,9 @@ public class Chest : MonoBehaviour, IInteractable
     // save ID automatically generated, duplicated chests get a new ID
     [SerializeField] private string saveId;
 
-    // chest slots
-    [SerializeField, Min(1)] private int capacity = 12;
+    // chest grid size in cells
+    [SerializeField, Min(1)] private int gridWidth = 4;
+    [SerializeField, Min(1)] private int gridHeight = 3;
 
     // optional items placed in the chest when it is first used, handy for testing
     [SerializeField] private ItemAmount[] startingItems;
@@ -35,7 +36,7 @@ public class Chest : MonoBehaviour, IInteractable
         {
             if (inventory == null)
             {
-                inventory = new Inventory(capacity);
+                inventory = new Inventory(gridWidth, gridHeight);
                 AddStartingItems();
             }
             return inventory;

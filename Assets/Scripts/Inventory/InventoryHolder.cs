@@ -3,8 +3,9 @@ using UnityEngine;
 
 public class InventoryHolder : MonoBehaviour
 {
-    // inventory slots
-    [SerializeField, Min(1)] private int capacity = 20;
+    // inventory grid size in cells
+    [SerializeField, Min(1)] private int gridWidth = 5;
+    [SerializeField, Min(1)] private int gridHeight = 4;
 
     [Header("Dropping")]
 
@@ -38,7 +39,7 @@ public class InventoryHolder : MonoBehaviour
         get
         {
             if (inventory == null)
-                inventory = new Inventory(capacity);
+                inventory = new Inventory(gridWidth, gridHeight);
             return inventory;
         }
     }

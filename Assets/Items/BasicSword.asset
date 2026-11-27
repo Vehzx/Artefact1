@@ -17,4 +17,5 @@ MonoBehaviour:
   icon: {fileID: 1354781807, guid: 39d6f395756e42642a7a91298e35c1a7, type: 3}
   description: Basic Sword
   maxStack: 1
+  size: {x: 2, y: 2}
   pickupPrefab: {fileID: 7784925999442306681, guid: b5a0798144f4cba49bbe74cccfb3dc3a, type: 3}
