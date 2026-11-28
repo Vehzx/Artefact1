@@ -1723,6 +1723,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::InventoryUI
   holder: {fileID: 0}
   slotPrefab: {fileID: 217750156959008105, guid: 3b1c5b0f9c41a374894dfc6aa32cbb5f, type: 3}
+  itemViewPrefab: {fileID: 1683954120712020687, guid: 39b7291dda8a65c4b8753db37d09e153, type: 3}
   slotContainer: {fileID: 1054749678}
   dragController: {fileID: 720390704}
 --- !u!114 &1054749680
@@ -2323,6 +2324,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::InventoryUI
   holder: {fileID: 329938454}
   slotPrefab: {fileID: 217750156959008105, guid: 3b1c5b0f9c41a374894dfc6aa32cbb5f, type: 3}
+  itemViewPrefab: {fileID: 1683954120712020687, guid: 39b7291dda8a65c4b8753db37d09e153, type: 3}
   slotContainer: {fileID: 2146417187}
   dragController: {fileID: 720390704}
 --- !u!114 &2146417189

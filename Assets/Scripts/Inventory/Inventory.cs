@@ -274,6 +274,36 @@ public class Inventory
         return false;
     }
 
+    // same rules as Move but changes nothing, used by the UI to colour the drop preview
+    public static bool CanMove(Inventory fromInventory, ItemStack stack, Inventory toInventory, Vector2Int targetOrigin)
+    {
+        if (fromInventory == null || toInventory == null || stack == null || !fromInventory.Holds(stack))
+            return false;
+
+        bool sameInventory = fromInventory == toInventory;
+
+        // dropping back where it already is
+        if (sameInventory && targetOrigin == stack.Position)
+            return true;
+
+        if (!toInventory.FitsInBounds(stack.Size, targetOrigin))
+            return false;
+
+        ItemStack other = toInventory.FindSingleOverlap(stack.Size, targetOrigin, stack, out bool blocked);
+
+        if (blocked)
+            return false;
+
+        // empty, or a stack it can merge into
+        if (other == null || (other.Item == stack.Item && !other.IsFull))
+            return true;
+
+        // the other stack must fit where the dragged one came from, with both lifted out
+        // in the same inventory the dragged stacks new spot also blocks it
+        RectInt? draggedNewArea = sameInventory ? new RectInt(targetOrigin, stack.Size) : (RectInt?)null;
+        return fromInventory.CanPlaceForSwap(other, stack.Position, stack, draggedNewArea);
+    }
+
     // total number of a given item across the whole inventory
     public int CountOf(ItemDefinition item)
     {
@@ -356,8 +386,32 @@ public class Inventory
     }
 
     // true if a stack really is in this inventory (it could have been moved or removed mid drag)
+    public bool Contains(ItemStack stack) => stack != null && Holds(stack);
+
     private bool Holds(ItemStack stack) =>
         IsInside(stack.Position) && cells[stack.Position.x, stack.Position.y] == stack;
+
+    // both swapping stacks count as lifted out, draggedNewArea counts as taken
+    private bool CanPlaceForSwap(ItemStack other, Vector2Int origin, ItemStack dragged, RectInt? draggedNewArea)
+    {
+        if (!FitsInBounds(other.Size, origin))
+            return false;
+
+        for (int x = origin.x; x < origin.x + other.Size.x; x++)
+        {
+            for (int y = origin.y; y < origin.y + other.Size.y; y++)
+            {
+                if (draggedNewArea.HasValue && draggedNewArea.Value.Contains(new Vector2Int(x, y)))
+                    return false;
+
+                ItemStack occupant = cells[x, y];
+                if (occupant != null && occupant != other && occupant != dragged)
+                    return false;
+            }
+        }
+
+        return true;
+    }
 
     // true if an item of this size placed at origin stays inside the grid
     private bool FitsInBounds(Vector2Int size, Vector2Int origin) =>

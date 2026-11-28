@@ -17,4 +17,5 @@ MonoBehaviour:
   icon: {fileID: 21300000, guid: 44acbb5f3e2f56340a3c49883fd9591c, type: 3}
   description: Basic Shield
   maxStack: 1
+  size: {x: 2, y: 2}
   pickupPrefab: {fileID: 1800294227704627106, guid: ab247f127b8676e49926af8e19d13838, type: 3}

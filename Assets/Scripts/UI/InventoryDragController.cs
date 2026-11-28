@@ -2,14 +2,10 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
-// owns the drag state for EVERY inventory panel (player and chest)
-// one shared controller is what lets an item be dragged out of one panel and dropped into another
-// put this on the Canvas
+// owns the drag state for EVERY inventory panel
 public class InventoryDragController : MonoBehaviour
 {
-    // icon that follows the cursor while dragging
-    // must be OUTSIDE any slot container (grid layout would move it)
-    // raycast target is turned off in Awake so the ghost never blocks OnDrop on the slot underneath
+    // icon that follows the cursor while dragging, resized to the dragged item
     [SerializeField] private Image dragGhost;
 
     // items released over the game world spawn in front of this player
@@ -17,13 +13,20 @@ public class InventoryDragController : MonoBehaviour
 
     private RectTransform canvasRect;
 
-    // where the drag started, -1 when nothing is being dragged
+    // where the drag started, null when nothing is being dragged
     private InventoryUI sourceView;
     private Inventory sourceInventory;
-    private int sourceIndex = -1;
-    private bool dropHandled;
+    private ItemStack sourceStack;
 
-    public bool IsDragging => sourceIndex >= 0;
+    // where on the item it was grabbed, in pixels from the items top left (y down)
+    private Vector2 grabOffset;
+
+    // panel currently showing a highlight
+    private InventoryUI highlightedView;
+
+    public bool IsDragging => sourceStack != null;
+
+    public bool IsDraggingStack(ItemStack stack) => IsDragging && sourceStack == stack;
 
     private void Awake()
     {
@@ -49,72 +52,89 @@ public class InventoryDragController : MonoBehaviour
         dragGhost.gameObject.SetActive(false);
     }
 
-    public void BeginDrag(InventoryUI view, int index, PointerEventData eventData)
+    public void BeginDrag(InventoryUI view, ItemStack stack, PointerEventData eventData)
     {
-        if (!enabled || view == null || view.Inventory == null)
+        if (!enabled || view == null || view.Inventory == null || !view.Inventory.Contains(stack))
             return;
 
-        // nothing in slot
-        ItemStack stack = view.Inventory.GetSlot(index);
-        if (stack == null)
+        // clear any old drag, just in case
+        CancelDrag();
+
+        // where on the item was it grabbed
+        if (!view.TryScreenToLocal(eventData.position, eventData.pressEventCamera, out Vector2 pointer))
             return;
+
+        grabOffset = pointer - view.CellToLocal(stack.Position);
 
         // remember where the drag starts from
         // inventory is stored too, in case the view gets bound to something else mid drag
         sourceView = view;
         sourceInventory = view.Inventory;
-        sourceIndex = index;
-        dropHandled = false;
+        sourceStack = stack;
 
+        // ghost is the same size as the item, with its pivot at the grab point
+        // so the item stays under the cursor exactly where it was picked up
+        Vector2 size = view.FootprintSize(stack.Size);
         dragGhost.sprite = stack.Item.Icon;
+        dragGhost.rectTransform.sizeDelta = size;
+        dragGhost.rectTransform.pivot = new Vector2(
+            Mathf.Clamp01(grabOffset.x / size.x),
+            1f - Mathf.Clamp01(grabOffset.y / size.y));
+
         dragGhost.gameObject.SetActive(true);
 
         // draw on top of everything else in its parent
         dragGhost.transform.SetAsLastSibling();
 
-        // fade icon to see what slot drag starts from
-        view.SetSlotDragSource(index, true);
+        // redraw so the item fades in its original spot
+        sourceView.Refresh();
 
         // snap to cursor instantly (fixes ghost suddenly teleporting to cursor)
         MoveGhost(eventData);
+        UpdateHighlight(eventData);
     }
 
     public void UpdateDrag(PointerEventData eventData)
     {
-        if (IsDragging)
-            MoveGhost(eventData);
-    }
-
-    // a slot in any panel received the drop, can be the same panel or a different one
-    public void DropOn(InventoryUI targetView, int targetIndex)
-    {
-        if (!IsDragging || targetView == null || targetView.Inventory == null)
+        if (!IsDragging)
             return;
 
-        dropHandled = true;
-        Inventory.Move(sourceInventory, sourceIndex, targetView.Inventory, targetIndex);
+        MoveGhost(eventData);
+        UpdateHighlight(eventData);
     }
 
-    // drag finished, runs after DropOn if there was one
+    // drag finished, decide where the item goes
     public void EndDrag(PointerEventData eventData)
     {
         if (!IsDragging)
             return;
 
         Inventory from = sourceInventory;
-        int fromIndex = sourceIndex;
-        bool handled = dropHandled;
+        ItemStack stack = sourceStack;
+        Vector2 offset = grabOffset;
 
-        // releasing over the panel background cancels the drag
+        InventoryUI targetView = FindViewUnderPointer(eventData);
+
+        // over some other UI (not a panel), cancel
         bool releasedOverUI = eventData.pointerCurrentRaycast.gameObject != null;
 
         CancelDrag();
 
-        if (handled || releasedOverUI)
+        // released over an inventory panel, try to place it
+        // Move refuses anything invalid (off the grid, two items in the way) so the item just stays put
+        if (targetView != null && targetView.Inventory != null)
+        {
+            if (targetView.TryGetDropOrigin(eventData.position, eventData.pressEventCamera, offset, out Vector2Int origin))
+                Inventory.Move(from, stack, targetView.Inventory, origin);
+            return;
+        }
+
+        if (releasedOverUI)
             return;
 
+        // released over the game world
         if (playerHolder != null)
-            playerHolder.DropFromInventory(from, fromIndex);
+            playerHolder.DropStack(from, stack);
         else
             Debug.LogWarning("No player holder assigned, cannot drop items into the world", this);
     }
@@ -125,16 +145,54 @@ public class InventoryDragController : MonoBehaviour
         if (!IsDragging)
             return;
 
-        if (sourceView != null)
-            sourceView.SetSlotDragSource(sourceIndex, false);
+        InventoryUI view = sourceView;
+
+        sourceView = null;
+        sourceInventory = null;
+        sourceStack = null;
 
         if (dragGhost != null)
             dragGhost.gameObject.SetActive(false);
 
-        sourceView = null;
-        sourceInventory = null;
-        sourceIndex = -1;
-        dropHandled = false;
+        ClearHighlight();
+
+        // redraw so the item is no longer faded
+        if (view != null)
+            view.Refresh();
+    }
+
+    // colour the cells the item would land on, green if Move would accept it, red if not
+    private void UpdateHighlight(PointerEventData eventData)
+    {
+        InventoryUI view = FindViewUnderPointer(eventData);
+
+        if (view != highlightedView)
+            ClearHighlight();
+
+        if (view == null || view.Inventory == null)
+            return;
+
+        if (!view.TryGetDropOrigin(eventData.position, eventData.pressEventCamera, grabOffset, out Vector2Int origin))
+            return;
+
+        bool valid = Inventory.CanMove(sourceInventory, sourceStack, view.Inventory, origin);
+        view.ShowHighlight(origin, sourceStack.Size, valid);
+        highlightedView = view;
+    }
+
+    private void ClearHighlight()
+    {
+        if (highlightedView != null)
+            highlightedView.ClearHighlight();
+
+        highlightedView = null;
+    }
+
+    // the inventory panel under the mouse, null if the mouse is not over one
+    private static InventoryUI FindViewUnderPointer(PointerEventData eventData)
+    {
+        GameObject hit = eventData.pointerCurrentRaycast.gameObject;
+        return hit != null ? hit.GetComponentInParent<InventoryUI>() : null;
     }
 
     // works for both render modes, screen space overlay and camera

@@ -1,88 +1,51 @@
-using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
-// drag events come from the EventSystem, the slot just forwards them to InventoryUI
-/*
-DOCS: https://docs.unity3d.com/Packages/com.unity.ugui@2.0/manual/SupportedEvents.html
-*/
-public class SlotUI : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler, IDropHandler
+// one background cell of the inventory grid
+public class SlotUI : MonoBehaviour, IBeginDragHandler, IDragHandler
 {
-    [SerializeField] private Image icon;
-    [SerializeField] private TextMeshProUGUI quantityText;
+    // the cells background image, its colour is changed for the highlight
+    [SerializeField] private Image background;
 
-    // icon fade amount for the slot being dragged from
-    [SerializeField, Range(0f, 1f)] private float dragSourceAlpha = 0.35f;
+    [SerializeField] private Color validColour = new Color(0.35f, 0.75f, 0.35f, 1f);
+    [SerializeField] private Color invalidColour = new Color(0.8f, 0.3f, 0.3f, 1f);
 
-    private InventoryUI owner;
+    private Color normalColour;
     private int index = -1;
-    private bool hasItem;
 
     public int Index => index;
 
-    // called on slot creation
-    public void Init(InventoryUI owner, int index)
+    // called on cell creation
+    public void Init(int index)
     {
-        this.owner = owner;
         this.index = index;
-    }
 
-    public void Show(ItemStack stack)
-    {
-        hasItem = stack != null;
-
-        if (stack == null)
+        if (background == null)
         {
-            icon.enabled = false;
-            icon.sprite = null;
-            quantityText.text = string.Empty;
+            Debug.LogWarning($"'{name}' has no background image assigned, highlights will not show", this);
             return;
         }
 
-        icon.enabled = true;
-        icon.sprite = stack.Item.Icon;
-
-        // only show a number for stacks above one
-        quantityText.text = stack.Quantity > 1 ? stack.Quantity.ToString() : string.Empty;
+        // remember the prefabs colour so highlights can be cleared back to it
+        normalColour = background.color;
     }
 
-    // fade icon while being dragged
-    public void SetDragSource(bool isSource)
+    // null clears the highlight, true = item fits, false = item does not fit
+    public void SetHighlight(bool? valid)
     {
-        Color colour = icon.color;
-        colour.a = isSource ? dragSourceAlpha : 1f;
-        icon.color = colour;
-    }
-
-    public void OnBeginDrag(PointerEventData eventData)
-    {
-        // nothing to drag
-        // clearing pointerDrag stops below functions from firing
-        if (owner == null || !hasItem || eventData.button != PointerEventData.InputButton.Left)
-        {
-            eventData.pointerDrag = null;
+        if (background == null)
             return;
-        }
 
-        owner.BeginDrag(index, eventData);
+        if (valid == null)
+            background.color = normalColour;
+        else
+            background.color = valid.Value ? validColour : invalidColour;
     }
 
-    public void OnDrag(PointerEventData eventData)
-    {
-        if (owner != null)
-            owner.UpdateDrag(eventData);
-    }
+    // clearing pointerDrag cancels the drag
+    public void OnBeginDrag(PointerEventData eventData) => eventData.pointerDrag = null;
 
-    public void OnEndDrag(PointerEventData eventData)
-    {
-        if (owner != null)
-            owner.EndDrag(eventData);
-    }
-
-    public void OnDrop(PointerEventData eventData)
-    {
-        if (owner != null)
-            owner.DropOnSlot(index);
-    }
+    // must exist for OnBeginDrag to be called, does nothing
+    public void OnDrag(PointerEventData eventData) { }
 }

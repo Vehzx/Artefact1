@@ -49,14 +49,14 @@ public class InventoryHolder : MonoBehaviour
     public bool DropSlot(int index) => DropFromInventory(Inventory, index);
 
     // same as DropSlot but works for any inventory, like chests
-    // still land in front of the player
-    public bool DropFromInventory(Inventory source, int index)
-    {
-        if (source == null)
-            return false;
+    public bool DropFromInventory(Inventory source, int index) =>
+        source != null && DropStack(source, source.GetSlot(index));
 
-        ItemStack stack = source.GetSlot(index);
-        if (stack == null)
+    // drop a specific stack, used by the drag controller which knows the stack rather than an index
+    public bool DropStack(Inventory source, ItemStack stack)
+    {
+        // stack may have been removed or moved mid drag
+        if (source == null || stack == null || !source.Contains(stack))
             return false;
 
         ItemDefinition item = stack.Item;
@@ -84,7 +84,15 @@ public class InventoryHolder : MonoBehaviour
         }
 
         // remove from inventory only once the pickup definitely exists, so items are never lost
-        int removed = source.RemoveFromSlot(index, stack.Quantity);
+        int removed = source.Remove(stack, stack.Quantity);
+
+        // nothing was removed, do not leave a free item in the world
+        if (removed == 0)
+        {
+            Destroy(spawned);
+            return false;
+        }
+
         pickup.Initialise(item, removed);
         return true;
     }
