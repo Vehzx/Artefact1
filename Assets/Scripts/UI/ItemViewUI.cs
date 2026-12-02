@@ -24,10 +24,11 @@ public class ItemViewUI : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDr
     private void Awake()
     {
         // positioned from the top left corner of the grid
+        // pivot is the centre so a rotated item turns in place
         rect = (RectTransform)transform;
         rect.anchorMin = new Vector2(0f, 1f);
         rect.anchorMax = new Vector2(0f, 1f);
-        rect.pivot = new Vector2(0f, 1f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
 
         // stretch the icon to fill every cell the item covers, the same as the drag ghost
         if (icon != null)
@@ -40,9 +41,12 @@ public class ItemViewUI : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDr
         this.owner = owner;
         this.stack = stack;
 
-        // ui y goes UP, so flip it
-        rect.anchoredPosition = new Vector2(topLeft.x, -topLeft.y);
-        rect.sizeDelta = size;
+        // place the centre in the middle of the footprint, ui y goes UP so flip it
+        rect.anchoredPosition = new Vector2(topLeft.x + size.x * 0.5f, -(topLeft.y + size.y * 0.5f));
+
+        // a rotated item is turned 90 degrees clockwise
+        rect.sizeDelta = stack.Rotated ? new Vector2(size.y, size.x) : size;
+        rect.localRotation = Quaternion.Euler(0f, 0f, stack.Rotated ? -90f : 0f);
 
         icon.sprite = stack.Item.Icon;
 

@@ -1325,6 +1325,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::InventoryDragController
   dragGhost: {fileID: 2087841523}
   playerHolder: {fileID: 329938454}
+  playerInput: {fileID: 529281619}
+  rotateActionName: RotateItem
 --- !u!1001 &781894001
 PrefabInstance:
   m_ObjectHideFlags: 0

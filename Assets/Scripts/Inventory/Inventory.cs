@@ -50,7 +50,6 @@ public class Inventory
         return cells[cell.x, cell.y];
     }
 
-    // same as GetAt but with an index, kept so the current UI still works
     // a 1x2 item is returned for BOTH cells it covers
     public ItemStack GetSlot(int index)
     {
@@ -62,12 +61,16 @@ public class Inventory
 
     // true if the item fits with its top left cell at origin
     // ignore lets a stack that is being moved not block itself
-    public bool CanPlace(ItemDefinition item, Vector2Int origin, ItemStack ignore = null)
+    // rotated checks the item width and height swapped
+    public bool CanPlace(ItemDefinition item, Vector2Int origin, ItemStack ignore = null, bool rotated = false)
     {
-        if (item == null || !FitsInBounds(item.Size, origin))
+        if (item == null)
             return false;
 
-        Vector2Int size = item.Size;
+        Vector2Int size = ItemStack.SizeFor(item, rotated);
+        if (!FitsInBounds(size, origin))
+            return false;
+
         for (int x = origin.x; x < origin.x + size.x; x++)
         {
             for (int y = origin.y; y < origin.y + size.y; y++)
@@ -82,14 +85,25 @@ public class Inventory
     }
 
     // first space the item fits, scanning each column top to bottom then moving right
-    public bool TryFindSpace(ItemDefinition item, out Vector2Int origin)
+    // if it does not fit upright anywhere, scan again with the item rotated
+    public bool TryFindSpace(ItemDefinition item, out Vector2Int origin, out bool rotated)
+    {
+        rotated = false;
+        if (ScanForSpace(item, false, out origin))
+            return true;
+
+        rotated = item.CanRotate;
+        return rotated && ScanForSpace(item, true, out origin);
+    }
+
+    private bool ScanForSpace(ItemDefinition item, bool rotated, out Vector2Int origin)
     {
         for (int x = 0; x < width; x++)
         {
             for (int y = 0; y < height; y++)
             {
                 var candidate = new Vector2Int(x, y);
-                if (CanPlace(item, candidate))
+                if (CanPlace(item, candidate, null, rotated))
                 {
                     origin = candidate;
                     return true;
@@ -129,10 +143,10 @@ public class Inventory
         }
 
         // second pass, create new stacks in the first space each one fits
-        while (remaining > 0 && TryFindSpace(item, out Vector2Int origin))
+        while (remaining > 0 && TryFindSpace(item, out Vector2Int origin, out bool rotated))
         {
             int toAdd = Math.Min(remaining, item.MaxStack);
-            Occupy(new ItemStack(item, toAdd), origin);
+            Occupy(new ItemStack(item, toAdd, rotated), origin);
             remaining -= toAdd;
         }
 
@@ -181,8 +195,12 @@ public class Inventory
         return Move(fromInventory, fromInventory.GetSlot(from), toInventory, toInventory.IndexToCell(to));
     }
 
-    // moves a stack so its top left cell is at targetOrigin
-    public static bool Move(Inventory fromInventory, ItemStack stack, Inventory toInventory, Vector2Int targetOrigin)
+    // moves a stack so its top left cell is at targetOrigin, keeping its current rotation
+    public static bool Move(Inventory fromInventory, ItemStack stack, Inventory toInventory, Vector2Int targetOrigin) =>
+        Move(fromInventory, stack, toInventory, targetOrigin, stack != null && stack.Rotated);
+
+    // moves a stack so its top left cell is at targetOrigin, turned to the given rotation
+    public static bool Move(Inventory fromInventory, ItemStack stack, Inventory toInventory, Vector2Int targetOrigin, bool rotated)
     {
         if (fromInventory == null)
             throw new ArgumentNullException(nameof(fromInventory));
@@ -194,18 +212,25 @@ public class Inventory
         if (stack == null || !fromInventory.Holds(stack))
             return false;
 
+        // square items look the same both ways, so they never rotate
+        if (!stack.Item.CanRotate)
+            rotated = false;
+
         bool sameInventory = fromInventory == toInventory;
 
-        // dropped back where it already is
-        if (sameInventory && targetOrigin == stack.Position)
+        // dropped back where it already is, the same way round
+        if (sameInventory && targetOrigin == stack.Position && rotated == stack.Rotated)
             return false;
 
+        // size the item will have once it lands
+        Vector2Int newSize = ItemStack.SizeFor(stack.Item, rotated);
+
         // item would hang off the edge of the grid
-        if (!toInventory.FitsInBounds(stack.Size, targetOrigin))
+        if (!toInventory.FitsInBounds(newSize, targetOrigin))
             return false;
 
         // what is in the way at the target, ignoring the dragged stack itself
-        ItemStack other = toInventory.FindSingleOverlap(stack.Size, targetOrigin, stack, out bool blocked);
+        ItemStack other = toInventory.FindSingleOverlap(newSize, targetOrigin, stack, out bool blocked);
 
         // more than one item in the way, cannot swap with two things at once
         if (blocked)
@@ -214,7 +239,9 @@ public class Inventory
         // target area is empty, move the stack there
         if (other == null)
         {
+            // vacate BEFORE changing rotation, so the cells it covered the old way round are freed
             fromInventory.Vacate(stack);
+            stack.Rotated = rotated;
             toInventory.Occupy(stack, targetOrigin);
         }
 
@@ -230,7 +257,7 @@ public class Inventory
         }
 
         // a different item or a full stack of the same one, try to swap them
-        else if (!TrySwap(fromInventory, stack, toInventory, other, targetOrigin))
+        else if (!TrySwap(fromInventory, stack, toInventory, other, targetOrigin, rotated))
         {
             return false;
         }
@@ -243,22 +270,25 @@ public class Inventory
         return true;
     }
 
-    // dragged stack goes to targetOrigin, the other stack goes where the dragged one came from
+    // dragged stack goes to targetOrigin (turned to rotated), the other stack goes where the dragged one came from
     // if either does not fit, both are put back as they were
-    private static bool TrySwap(Inventory fromInventory, ItemStack stack, Inventory toInventory, ItemStack other, Vector2Int targetOrigin)
+    private static bool TrySwap(Inventory fromInventory, ItemStack stack, Inventory toInventory, ItemStack other, Vector2Int targetOrigin, bool rotated)
     {
         Vector2Int stackOldOrigin = stack.Position;
         Vector2Int otherOldOrigin = other.Position;
+        bool stackOldRotated = stack.Rotated;
 
         // lift both out of the grid so they do not block each other
         fromInventory.Vacate(stack);
         toInventory.Vacate(other);
 
-        if (toInventory.CanPlace(stack.Item, targetOrigin))
+        if (toInventory.CanPlace(stack.Item, targetOrigin, null, rotated))
         {
+            stack.Rotated = rotated;
             toInventory.Occupy(stack, targetOrigin);
 
-            if (fromInventory.CanPlace(other.Item, stackOldOrigin))
+            // the other stack keeps its own rotation
+            if (fromInventory.CanPlace(other.Item, stackOldOrigin, null, other.Rotated))
             {
                 fromInventory.Occupy(other, stackOldOrigin);
                 return true;
@@ -268,28 +298,35 @@ public class Inventory
             toInventory.Vacate(stack);
         }
 
-        // put both back where they started
+        // put both back where they started, the same way round
+        stack.Rotated = stackOldRotated;
         fromInventory.Occupy(stack, stackOldOrigin);
         toInventory.Occupy(other, otherOldOrigin);
         return false;
     }
 
     // same rules as Move but changes nothing, used by the UI to colour the drop preview
-    public static bool CanMove(Inventory fromInventory, ItemStack stack, Inventory toInventory, Vector2Int targetOrigin)
+    public static bool CanMove(Inventory fromInventory, ItemStack stack, Inventory toInventory, Vector2Int targetOrigin, bool rotated)
     {
         if (fromInventory == null || toInventory == null || stack == null || !fromInventory.Holds(stack))
             return false;
 
+        // square items never rotate, same as Move
+        if (!stack.Item.CanRotate)
+            rotated = false;
+
         bool sameInventory = fromInventory == toInventory;
 
-        // dropping back where it already is
-        if (sameInventory && targetOrigin == stack.Position)
+        // dropping back where it already is, the same way round
+        if (sameInventory && targetOrigin == stack.Position && rotated == stack.Rotated)
             return true;
 
-        if (!toInventory.FitsInBounds(stack.Size, targetOrigin))
+        Vector2Int newSize = ItemStack.SizeFor(stack.Item, rotated);
+
+        if (!toInventory.FitsInBounds(newSize, targetOrigin))
             return false;
 
-        ItemStack other = toInventory.FindSingleOverlap(stack.Size, targetOrigin, stack, out bool blocked);
+        ItemStack other = toInventory.FindSingleOverlap(newSize, targetOrigin, stack, out bool blocked);
 
         if (blocked)
             return false;
@@ -300,7 +337,7 @@ public class Inventory
 
         // the other stack must fit where the dragged one came from, with both lifted out
         // in the same inventory the dragged stacks new spot also blocks it
-        RectInt? draggedNewArea = sameInventory ? new RectInt(targetOrigin, stack.Size) : (RectInt?)null;
+        RectInt? draggedNewArea = sameInventory ? new RectInt(targetOrigin, newSize) : (RectInt?)null;
         return fromInventory.CanPlaceForSwap(other, stack.Position, stack, draggedNewArea);
     }
 
@@ -335,7 +372,8 @@ public class Inventory
             {
                 index = CellToIndex(stack.Position),
                 itemId = stack.Item.Id,
-                quantity = stack.Quantity
+                quantity = stack.Quantity,
+                rotated = stack.Rotated
             });
         }
 
@@ -367,9 +405,12 @@ public class Inventory
                     continue;
                 }
 
+                // square items never rotate
+                bool rotated = saved.rotated && item.CanRotate;
+
                 // item could hang off the grid or overlap another
                 Vector2Int origin = IndexToCell(saved.index);
-                if (!CanPlace(item, origin))
+                if (!CanPlace(item, origin, null, rotated))
                 {
                     skipped++;
                     continue;
@@ -377,7 +418,7 @@ public class Inventory
 
                 // never trust the save file to respect the stack limit
                 int quantity = Math.Min(saved.quantity, item.MaxStack);
-                Occupy(new ItemStack(item, quantity), origin);
+                Occupy(new ItemStack(item, quantity, rotated), origin);
             }
         }
 

@@ -203,8 +203,7 @@ public class InventoryUI : MonoBehaviour
     }
 
     /*
-    NOTE:
-    grid maths
+    NOTE TO SELF:
     local is the pixels from the grids top left corner, with y going DOWN like rows do
     */
 
@@ -216,6 +215,10 @@ public class InventoryUI : MonoBehaviour
     public Vector2 FootprintSize(Vector2Int size) =>
         new Vector2(size.x * grid.cellSize.x + (size.x - 1) * grid.spacing.x,
                     size.y * grid.cellSize.y + (size.y - 1) * grid.spacing.y);
+
+    // a distance in grid pixels (y down) as a world space vector, to place the drag ghost
+    public Vector3 GridVectorToWorld(Vector2 gridVector) =>
+        slotContainer.TransformVector(new Vector3(gridVector.x, -gridVector.y, 0f));
 
     // screen position (the mouse) to local grid pixels
     /*

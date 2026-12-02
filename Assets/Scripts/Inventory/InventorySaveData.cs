@@ -13,4 +13,5 @@ public class SlotSaveData
     public int index;
     public string itemId;
     public int quantity;
+    public bool rotated;
 }

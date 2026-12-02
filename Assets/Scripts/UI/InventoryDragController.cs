@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 // owns the drag state for EVERY inventory panel
@@ -11,7 +12,13 @@ public class InventoryDragController : MonoBehaviour
     // items released over the game world spawn in front of this player
     [SerializeField] private InventoryHolder playerHolder;
 
+    // rotate while dragging turns 90 degrees
+    [SerializeField] private PlayerInput playerInput;
+
+    [SerializeField] private string rotateActionName = "RotateItem";
+
     private RectTransform canvasRect;
+    private InputAction rotateAction;
 
     // where the drag started, null when nothing is being dragged
     private InventoryUI sourceView;
@@ -19,7 +26,14 @@ public class InventoryDragController : MonoBehaviour
     private ItemStack sourceStack;
 
     // where on the item it was grabbed, in pixels from the items top left (y down)
+    // measured on the item the way round it is currently being dragged
     private Vector2 grabOffset;
+
+    // which way round the dragged item will land
+    private bool dragRotated;
+
+    // latest pointer data, so pressing rotate can update the ghost without the mouse moving
+    private PointerEventData lastEventData;
 
     // panel currently showing a highlight
     private InventoryUI highlightedView;
@@ -27,6 +41,9 @@ public class InventoryDragController : MonoBehaviour
     public bool IsDragging => sourceStack != null;
 
     public bool IsDraggingStack(ItemStack stack) => IsDragging && sourceStack == stack;
+
+    // size in cells of the dragged item, the way round it is now
+    private Vector2Int DraggedSize => ItemStack.SizeFor(sourceStack.Item, dragRotated);
 
     private void Awake()
     {
@@ -52,6 +69,34 @@ public class InventoryDragController : MonoBehaviour
         dragGhost.gameObject.SetActive(false);
     }
 
+    // Start instead of Awake so PlayerInput has finished setting up its actions first
+    private void Start()
+    {
+        if (playerInput == null)
+        {
+            Debug.LogWarning("No PlayerInput assigned, items cannot be rotated", this);
+            return;
+        }
+
+        // look the action up on PlayerInput copy of the asset (same as InventoryToggle)
+        rotateAction = playerInput.actions.FindAction(rotateActionName);
+        if (rotateAction == null)
+        {
+            Debug.LogWarning($"No '{rotateActionName}' action found, add it to the Player map in StarterAssets.inputactions", this);
+            return;
+        }
+
+        rotateAction.performed += OnRotatePerformed;
+    }
+
+    private void OnDestroy()
+    {
+        if (rotateAction != null)
+            rotateAction.performed -= OnRotatePerformed;
+    }
+
+    private void OnRotatePerformed(InputAction.CallbackContext context) => RotateDraggedItem();
+
     public void BeginDrag(InventoryUI view, ItemStack stack, PointerEventData eventData)
     {
         if (!enabled || view == null || view.Inventory == null || !view.Inventory.Contains(stack))
@@ -71,15 +116,12 @@ public class InventoryDragController : MonoBehaviour
         sourceView = view;
         sourceInventory = view.Inventory;
         sourceStack = stack;
+        dragRotated = stack.Rotated;
+        lastEventData = eventData;
 
-        // ghost is the same size as the item, with its pivot at the grab point
-        // so the item stays under the cursor exactly where it was picked up
-        Vector2 size = view.FootprintSize(stack.Size);
+        // ghost is the same size and rotation as the item
         dragGhost.sprite = stack.Item.Icon;
-        dragGhost.rectTransform.sizeDelta = size;
-        dragGhost.rectTransform.pivot = new Vector2(
-            Mathf.Clamp01(grabOffset.x / size.x),
-            1f - Mathf.Clamp01(grabOffset.y / size.y));
+        ApplyGhostShape();
 
         dragGhost.gameObject.SetActive(true);
 
@@ -99,6 +141,7 @@ public class InventoryDragController : MonoBehaviour
         if (!IsDragging)
             return;
 
+        lastEventData = eventData;
         MoveGhost(eventData);
         UpdateHighlight(eventData);
     }
@@ -112,6 +155,7 @@ public class InventoryDragController : MonoBehaviour
         Inventory from = sourceInventory;
         ItemStack stack = sourceStack;
         Vector2 offset = grabOffset;
+        bool rotated = dragRotated;
 
         InventoryUI targetView = FindViewUnderPointer(eventData);
 
@@ -120,12 +164,12 @@ public class InventoryDragController : MonoBehaviour
 
         CancelDrag();
 
-        // released over an inventory panel, try to place it
+        // released over an inventory panel, try to place it the way round it was dragged
         // Move refuses anything invalid (off the grid, two items in the way) so the item just stays put
         if (targetView != null && targetView.Inventory != null)
         {
             if (targetView.TryGetDropOrigin(eventData.position, eventData.pressEventCamera, offset, out Vector2Int origin))
-                Inventory.Move(from, stack, targetView.Inventory, origin);
+                Inventory.Move(from, stack, targetView.Inventory, origin, rotated);
             return;
         }
 
@@ -150,6 +194,8 @@ public class InventoryDragController : MonoBehaviour
         sourceView = null;
         sourceInventory = null;
         sourceStack = null;
+        dragRotated = false;
+        lastEventData = null;
 
         if (dragGhost != null)
             dragGhost.gameObject.SetActive(false);
@@ -159,6 +205,43 @@ public class InventoryDragController : MonoBehaviour
         // redraw so the item is no longer faded
         if (view != null)
             view.Refresh();
+    }
+
+    // turn the dragged item 90 degrees
+    // the grab point turns with it, so the item spins around the cursor instead of jumping
+    private void RotateDraggedItem()
+    {
+        if (!IsDragging || sourceView == null || !sourceStack.Item.CanRotate)
+            return;
+
+        // footprint in pixels the way round it is BEFORE turning
+        Vector2 footprint = sourceView.FootprintSize(DraggedSize);
+
+        // y goes down, so turning clockwise will move a point (x, y) to (height - y, x)
+        // and turning back anticlockwise moves it to (y, width - x)
+        grabOffset = dragRotated
+            ? new Vector2(grabOffset.y, footprint.x - grabOffset.x)
+            : new Vector2(footprint.y - grabOffset.y, grabOffset.x);
+
+        dragRotated = !dragRotated;
+        ApplyGhostShape();
+
+        if (lastEventData != null)
+        {
+            MoveGhost(lastEventData);
+            UpdateHighlight(lastEventData);
+        }
+    }
+
+    // pivot is the centre so it turns in place
+    private void ApplyGhostShape()
+    {
+        Vector2 footprint = sourceView.FootprintSize(DraggedSize);
+        RectTransform ghost = dragGhost.rectTransform;
+
+        ghost.pivot = new Vector2(0.5f, 0.5f);
+        ghost.sizeDelta = dragRotated ? new Vector2(footprint.y, footprint.x) : footprint;
+        ghost.localRotation = Quaternion.Euler(0f, 0f, dragRotated ? -90f : 0f);
     }
 
     // colour the cells the item would land on, green if Move would accept it, red if not
@@ -175,8 +258,8 @@ public class InventoryDragController : MonoBehaviour
         if (!view.TryGetDropOrigin(eventData.position, eventData.pressEventCamera, grabOffset, out Vector2Int origin))
             return;
 
-        bool valid = Inventory.CanMove(sourceInventory, sourceStack, view.Inventory, origin);
-        view.ShowHighlight(origin, sourceStack.Size, valid);
+        bool valid = Inventory.CanMove(sourceInventory, sourceStack, view.Inventory, origin, dragRotated);
+        view.ShowHighlight(origin, DraggedSize, valid);
         highlightedView = view;
     }
 
@@ -201,10 +284,13 @@ public class InventoryDragController : MonoBehaviour
     */
     private void MoveGhost(PointerEventData eventData)
     {
-        if (RectTransformUtility.ScreenPointToWorldPointInRectangle(
+        if (!RectTransformUtility.ScreenPointToWorldPointInRectangle(
                 canvasRect, eventData.position, eventData.pressEventCamera, out Vector3 worldPoint))
-        {
-            dragGhost.rectTransform.position = worldPoint;
-        }
+            return;
+
+        // the ghost pivot is its centre, so move it from the cursor to where the centre should be
+        Vector2 footprint = sourceView.FootprintSize(DraggedSize);
+        Vector2 cursorToCentre = footprint * 0.5f - grabOffset;
+        dragGhost.rectTransform.position = worldPoint + sourceView.GridVectorToWorld(cursorToCentre);
     }
 }

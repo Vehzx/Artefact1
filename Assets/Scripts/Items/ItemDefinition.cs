@@ -27,7 +27,10 @@ public class ItemDefinition : ScriptableObject
     // takes up more than one cell
     public bool IsMultiCell => Size != Vector2Int.one;
 
-    // stacking rule enforced here, so nothing else needs to check it
+    // square items take the same space no matter the rotation, so only non square items rotate
+    public bool CanRotate => Size.x != Size.y;
+
+    // stacking rule enforced, so nothing else needs to check it
     public int MaxStack => IsMultiCell ? 1 : maxStack;
     public GameObject PickupPrefab => pickupPrefab;
 
