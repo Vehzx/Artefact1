@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 // saves and loads player inventory AND chests in the scene to one json file
 public class SaveSystem : MonoBehaviour
@@ -14,19 +15,63 @@ public class SaveSystem : MonoBehaviour
     // save to persistent data folder
     [SerializeField] private string saveFileName = "save.json";
 
+    // tells player whether saving & loading worked
+    [SerializeField] private ScreenMessage screenMessage;
+
     // full save path, path combine to add each folder seperator
     private string SavePath => Path.Combine(Application.persistentDataPath, saveFileName);
 
-    // called by InventorySaveInput when the save key is pressed
+    // used by save key and button
+    public void SaveGame()
+    {
+        ShowMessage(Save() ? "Game saved" : "Save failed");
+    }
+
+    // used by load key and button
+    public void LoadGame()
+    {
+        if (!File.Exists(SavePath))
+        {
+            ShowMessage("No save to load yet");
+            return;
+        }
+
+        ShowMessage(Load() ? "Game loaded" : "Load failed");
+    }
+
+    // used by reset key and button (save file is kept)
+    /*
+    DOCS: https://docs.unity3d.com/6000.3/Documentation/ScriptReference/SceneManagement.SceneManager.LoadScene.html
+    */
+    public void ResetGame()
+    {
+        Scene scene = SceneManager.GetActiveScene();
+
+        // scene can only be loaded by index if its in the build scene list
+        if (scene.buildIndex < 0)
+        {
+            Debug.LogError($"Cannot reset, add '{scene.name}' to the scene list in Build Profiles", this);
+            ShowMessage("Reset failed");
+            return;
+        }
+
+        SceneManager.LoadScene(scene.buildIndex);
+    }
+
+    private void ShowMessage(string message)
+    {
+        if (screenMessage != null)
+            screenMessage.Show(message);
+    }
+
     public bool Save()
     {
-        // nothing to save without a player
         if (player == null)
         {
             return false;
         }
 
-        // try and catch to stop crashes when no write permission
+        // try and catch to stop crashes if no write permission
         try
         {
             var data = new GameSaveData();
@@ -43,7 +88,6 @@ public class SaveSystem : MonoBehaviour
                 // no ID means it cant be matched on load, so skip it
                 if (string.IsNullOrEmpty(chest.SaveId))
                 {
-                    Debug.LogWarning($"Chest '{chest.name}' has no save ID and was not saved", chest);
                     continue;
                 }
 
@@ -82,7 +126,6 @@ public class SaveSystem : MonoBehaviour
         }
     }
 
-    // called by InventorySaveInput when the load key is pressed
     public bool Load()
     {
         // need the player to load into, and the registry to turn item IDs back into items
@@ -95,7 +138,6 @@ public class SaveSystem : MonoBehaviour
         // nothing saved yet
         if (!File.Exists(SavePath))
         {
-            Debug.LogWarning($"No save file at {SavePath}");
             return false;
         }
 
@@ -157,10 +199,6 @@ public class SaveSystem : MonoBehaviour
             }
 
             // temporary debugging, report how the load went
-            if (skipped > 0)
-                Debug.LogWarning($"Loaded with {skipped} invalid entries skipped");
-            if (missingChests > 0)
-                Debug.LogWarning($"{missingChests} saved chests are no longer in the scene and were ignored");
             if (skipped == 0 && missingChests == 0)
                 Debug.Log("Loaded");
 

@@ -1,6 +1,7 @@
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 // draws ONE item in the grid, sized to cover every cell the item takes up
@@ -67,14 +68,23 @@ public class ItemViewUI : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDr
 
     public void OnBeginDrag(PointerEventData eventData)
     {
-        // left click only, clearing pointerDrag stops the other drag functions firing
-        if (owner == null || stack == null || eventData.button != PointerEventData.InputButton.Left)
+        bool leftDrag = eventData.button == PointerEventData.InputButton.Left;
+        bool rightDrag = eventData.button == PointerEventData.InputButton.Right;
+
+        // left or right click only, clearing pointerDrag stops the other drag functions firing
+        if (owner == null || stack == null || (!leftDrag && !rightDrag))
         {
             eventData.pointerDrag = null;
             return;
         }
 
-        owner.BeginItemDrag(stack, eventData);
+        int amount = stack.Quantity;
+        if (rightDrag)
+            amount = (stack.Quantity + 1) / 2;
+        else if (Keyboard.current != null && Keyboard.current.shiftKey.isPressed)
+            amount = 1;
+
+        owner.BeginItemDrag(stack, eventData, amount);
     }
 
     public void OnDrag(PointerEventData eventData)

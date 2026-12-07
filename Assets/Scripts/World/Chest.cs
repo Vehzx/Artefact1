@@ -17,6 +17,9 @@ public class Chest : MonoBehaviour, IInteractable
     // optional items placed in the chest when it is first used, handy for testing
     [SerializeField] private ItemAmount[] startingItems;
 
+    // shown in the interact prompt when the player is in range
+    [SerializeField] private string prompt = "Open chest";
+
     // hook a lid animation or sound up here in the inspector
     [SerializeField] private UnityEvent onOpened;
     [SerializeField] private UnityEvent onClosed;
@@ -28,6 +31,7 @@ public class Chest : MonoBehaviour, IInteractable
 
     public bool IsOpen => openedBy != null;
     public string SaveId => saveId;
+    public string Prompt => prompt;
 
     // created on first use, same reason as InventoryHolder
     public Inventory Inventory
@@ -84,8 +88,6 @@ public class Chest : MonoBehaviour, IInteractable
                 continue;
 
             int leftover = inventory.Add(entry.item, entry.quantity);
-            if (leftover > 0)
-                Debug.LogWarning($"'{name}' is too small for its starting items, {leftover} {entry.item.DisplayName} did not fit", this);
         }
     }
 

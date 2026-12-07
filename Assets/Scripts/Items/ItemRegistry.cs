@@ -37,7 +37,6 @@ public class ItemRegistry : ScriptableObject
             // log if item has no ID
             if (string.IsNullOrWhiteSpace(item.Id))
             {
-                Debug.LogWarning($"[ItemRegistry] '{item.name}' has no ID and cannot be saved or loaded.", item);
                 continue;
             }
 

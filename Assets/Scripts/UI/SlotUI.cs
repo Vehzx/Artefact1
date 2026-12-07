@@ -23,7 +23,6 @@ public class SlotUI : MonoBehaviour, IBeginDragHandler, IDragHandler
 
         if (background == null)
         {
-            Debug.LogWarning($"'{name}' has no background image assigned, highlights will not show", this);
             return;
         }
 

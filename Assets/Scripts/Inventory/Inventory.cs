@@ -341,6 +341,87 @@ public class Inventory
         return fromInventory.CanPlaceForSwap(other, stack.Position, stack, draggedNewArea);
     }
 
+    // takes part of a stack and puts it at targetOrigin, for splitting stacks
+    public static bool Split(Inventory fromInventory, ItemStack stack, Inventory toInventory, Vector2Int targetOrigin, int amount)
+    {
+        if (fromInventory == null)
+            throw new ArgumentNullException(nameof(fromInventory));
+        if (toInventory == null)
+            throw new ArgumentNullException(nameof(toInventory));
+
+        // stack could have been emptied or removed mid drag
+        if (stack == null || !fromInventory.Holds(stack))
+            return false;
+
+        // never take more than the stack has (in case its changed mid drag)
+        amount = Math.Min(amount, stack.Quantity);
+        if (amount <= 0)
+            return false;
+
+        if (amount == stack.Quantity)
+            return Move(fromInventory, stack, toInventory, targetOrigin);
+
+        if (!toInventory.FitsInBounds(stack.Size, targetOrigin))
+            return false;
+
+        // the original stack is NOT ignored, dropping a split back onto itself does nothing
+        ItemStack other = toInventory.FindSingleOverlap(stack.Size, targetOrigin, null, out bool blocked);
+
+        if (blocked || other == stack)
+            return false;
+
+        // empty cell, the split becomes a new stack
+        if (other == null)
+        {
+            stack.Quantity -= amount;
+            toInventory.Occupy(new ItemStack(stack.Item, amount, stack.Rotated), targetOrigin);
+        }
+
+        // same stackable item, merge as many that fit
+        else if (other.Item == stack.Item && !other.IsFull)
+        {
+            int moved = Math.Min(amount, other.SpaceRemaining);
+            other.Quantity += moved;
+            stack.Quantity -= moved;
+        }
+
+        // a different item or a full stack
+        else
+        {
+            return false;
+        }
+
+        fromInventory.Changed?.Invoke();
+        if (fromInventory != toInventory)
+            toInventory.Changed?.Invoke();
+
+        return true;
+    }
+
+    // same as Split but changes nothing, for UI to colour drop preview
+    public static bool CanSplit(Inventory fromInventory, ItemStack stack, Inventory toInventory, Vector2Int targetOrigin, int amount)
+    {
+        if (fromInventory == null || toInventory == null || stack == null || !fromInventory.Holds(stack))
+            return false;
+
+        amount = Math.Min(amount, stack.Quantity);
+        if (amount <= 0)
+            return false;
+
+        if (amount == stack.Quantity)
+            return CanMove(fromInventory, stack, toInventory, targetOrigin, stack.Rotated);
+
+        if (!toInventory.FitsInBounds(stack.Size, targetOrigin))
+            return false;
+
+        ItemStack other = toInventory.FindSingleOverlap(stack.Size, targetOrigin, null, out bool blocked);
+
+        if (blocked || other == stack)
+            return false;
+
+        return other == null || (other.Item == stack.Item && !other.IsFull);
+    }
+
     // total number of a given item across the whole inventory
     public int CountOf(ItemDefinition item)
     {

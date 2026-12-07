@@ -56,7 +56,6 @@ public class ScreenMessage : MonoBehaviour
     {
         if (messageText == null)
         {
-            Debug.LogWarning("ScreenMessage has no text assigned", this);
             return;
         }
 

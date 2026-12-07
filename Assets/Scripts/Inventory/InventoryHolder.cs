@@ -52,8 +52,8 @@ public class InventoryHolder : MonoBehaviour
     public bool DropFromInventory(Inventory source, int index) =>
         source != null && DropStack(source, source.GetSlot(index));
 
-    // drop a specific stack, used by the drag controller which knows the stack rather than an index
-    public bool DropStack(Inventory source, ItemStack stack)
+    // drop a specific stack
+    public bool DropStack(Inventory source, ItemStack stack, int amount = int.MaxValue)
     {
         // stack may have been removed or moved mid drag
         if (source == null || stack == null || !source.Contains(stack))
@@ -63,7 +63,6 @@ public class InventoryHolder : MonoBehaviour
 
         if (item.PickupPrefab == null)
         {
-            Debug.LogWarning($"'{item.name}' has no pickup prefab, cannot drop it", item);
             return false;
         }
 
@@ -84,7 +83,7 @@ public class InventoryHolder : MonoBehaviour
         }
 
         // remove from inventory only once the pickup definitely exists, so items are never lost
-        int removed = source.Remove(stack, stack.Quantity);
+        int removed = source.Remove(stack, Math.Min(amount, stack.Quantity));
 
         // nothing was removed, do not leave a free item in the world
         if (removed == 0)

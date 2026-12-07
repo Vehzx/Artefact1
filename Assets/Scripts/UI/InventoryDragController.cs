@@ -1,3 +1,4 @@
+using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -8,6 +9,9 @@ public class InventoryDragController : MonoBehaviour
 {
     // icon that follows the cursor while dragging, resized to the dragged item
     [SerializeField] private Image dragGhost;
+
+    // show how many are being dragged
+    [SerializeField] private TextMeshProUGUI dragGhostQuantity;
 
     // items released over the game world spawn in front of this player
     [SerializeField] private InventoryHolder playerHolder;
@@ -32,6 +36,9 @@ public class InventoryDragController : MonoBehaviour
     // which way round the dragged item will land
     private bool dragRotated;
 
+    // how many are being dragged, less than the whole stack when splitting
+    private int dragAmount;
+
     // latest pointer data, so pressing rotate can update the ghost without the mouse moving
     private PointerEventData lastEventData;
 
@@ -41,6 +48,9 @@ public class InventoryDragController : MonoBehaviour
     public bool IsDragging => sourceStack != null;
 
     public bool IsDraggingStack(ItemStack stack) => IsDragging && sourceStack == stack;
+
+    // dragging only part of the stack
+    private bool IsSplitting => IsDragging && dragAmount < sourceStack.Quantity;
 
     // size in cells of the dragged item, the way round it is now
     private Vector2Int DraggedSize => ItemStack.SizeFor(sourceStack.Item, dragRotated);
@@ -74,7 +84,6 @@ public class InventoryDragController : MonoBehaviour
     {
         if (playerInput == null)
         {
-            Debug.LogWarning("No PlayerInput assigned, items cannot be rotated", this);
             return;
         }
 
@@ -82,7 +91,6 @@ public class InventoryDragController : MonoBehaviour
         rotateAction = playerInput.actions.FindAction(rotateActionName);
         if (rotateAction == null)
         {
-            Debug.LogWarning($"No '{rotateActionName}' action found, add it to the Player map in StarterAssets.inputactions", this);
             return;
         }
 
@@ -97,7 +105,8 @@ public class InventoryDragController : MonoBehaviour
 
     private void OnRotatePerformed(InputAction.CallbackContext context) => RotateDraggedItem();
 
-    public void BeginDrag(InventoryUI view, ItemStack stack, PointerEventData eventData)
+    // how many to take, the whole stack for a normal drag
+    public void BeginDrag(InventoryUI view, ItemStack stack, PointerEventData eventData, int amount)
     {
         if (!enabled || view == null || view.Inventory == null || !view.Inventory.Contains(stack))
             return;
@@ -117,11 +126,19 @@ public class InventoryDragController : MonoBehaviour
         sourceInventory = view.Inventory;
         sourceStack = stack;
         dragRotated = stack.Rotated;
+        dragAmount = Mathf.Clamp(amount, 1, stack.Quantity);
         lastEventData = eventData;
 
         // ghost is the same size and rotation as the item
         dragGhost.sprite = stack.Item.Icon;
         ApplyGhostShape();
+
+        // show how many are being dragged
+        if (dragGhostQuantity != null)
+        {
+            dragGhostQuantity.raycastTarget = false;
+            dragGhostQuantity.text = dragAmount > 1 ? dragAmount.ToString() : string.Empty;
+        }
 
         dragGhost.gameObject.SetActive(true);
 
@@ -156,6 +173,8 @@ public class InventoryDragController : MonoBehaviour
         ItemStack stack = sourceStack;
         Vector2 offset = grabOffset;
         bool rotated = dragRotated;
+        int amount = dragAmount;
+        bool splitting = IsSplitting;
 
         InventoryUI targetView = FindViewUnderPointer(eventData);
 
@@ -169,7 +188,12 @@ public class InventoryDragController : MonoBehaviour
         if (targetView != null && targetView.Inventory != null)
         {
             if (targetView.TryGetDropOrigin(eventData.position, eventData.pressEventCamera, offset, out Vector2Int origin))
-                Inventory.Move(from, stack, targetView.Inventory, origin, rotated);
+            {
+                if (splitting)
+                    Inventory.Split(from, stack, targetView.Inventory, origin, amount);
+                else
+                    Inventory.Move(from, stack, targetView.Inventory, origin, rotated);
+            }
             return;
         }
 
@@ -178,9 +202,7 @@ public class InventoryDragController : MonoBehaviour
 
         // released over the game world
         if (playerHolder != null)
-            playerHolder.DropStack(from, stack);
-        else
-            Debug.LogWarning("No player holder assigned, cannot drop items into the world", this);
+            playerHolder.DropStack(from, stack, amount);
     }
 
     // put everything back, also used when a panel closes mid drag
@@ -195,6 +217,7 @@ public class InventoryDragController : MonoBehaviour
         sourceInventory = null;
         sourceStack = null;
         dragRotated = false;
+        dragAmount = 0;
         lastEventData = null;
 
         if (dragGhost != null)
@@ -258,7 +281,9 @@ public class InventoryDragController : MonoBehaviour
         if (!view.TryGetDropOrigin(eventData.position, eventData.pressEventCamera, grabOffset, out Vector2Int origin))
             return;
 
-        bool valid = Inventory.CanMove(sourceInventory, sourceStack, view.Inventory, origin, dragRotated);
+        bool valid = IsSplitting
+            ? Inventory.CanSplit(sourceInventory, sourceStack, view.Inventory, origin, dragAmount)
+            : Inventory.CanMove(sourceInventory, sourceStack, view.Inventory, origin, dragRotated);
         view.ShowHighlight(origin, DraggedSize, valid);
         highlightedView = view;
     }

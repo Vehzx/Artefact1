@@ -31,7 +31,6 @@ public class ItemPickup : MonoBehaviour
 
         if (item == null)
         {
-            Debug.LogWarning($"'{name}' has no item assigned", this);
             return;
         }
 

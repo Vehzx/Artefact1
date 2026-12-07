@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -17,9 +18,23 @@ public class PlayerInteractor : MonoBehaviour
     // which layers can contain interactables
     [SerializeField] private LayerMask interactLayers = ~0;
 
+    // how often to look for something in range for the prompt, in seconds
+    [SerializeField, Min(0.02f)] private float promptCheckInterval = 0.1f;
+
     private InputAction interactAction;
+    private float nextPromptCheck;
+
+    // interactable currently in range, null if none (or menu is open)
+    private IInteractable currentTarget;
 
     public InventoryToggle Toggle => inventoryToggle;
+    public IInteractable CurrentTarget => currentTarget;
+
+    // display name of interact
+    public string InteractKey { get; private set; } = "E";
+
+    // fired when the player comes into or leaves range of something
+    public event Action<IInteractable> TargetChanged;
 
     private void Reset()
     {
@@ -27,7 +42,6 @@ public class PlayerInteractor : MonoBehaviour
         inventoryToggle = GetComponent<InventoryToggle>();
     }
 
-    // Start instead of OnEnable, let PlayerInput finish setup first
     private void Start()
     {
         if (playerInput == null || inventoryToggle == null)
@@ -47,6 +61,35 @@ public class PlayerInteractor : MonoBehaviour
         }
 
         interactAction.performed += OnInteractPerformed;
+        InteractKey = ReadKeyName(interactAction, InteractKey);
+    }
+
+    // keep prompt up to date as player walks around
+    private void Update()
+    {
+        if (Time.time < nextPromptCheck)
+            return;
+
+        nextPromptCheck = Time.time + promptCheckInterval;
+
+        // no prompt when a menu is open, interact closes menu instead
+        IInteractable target = inventoryToggle.IsOpen ? null : FindClosest();
+        SetTarget(target);
+    }
+
+    private void OnDisable() => SetTarget(null);
+
+    private void SetTarget(IInteractable target)
+    {
+        // a destroyed chest is not null in C# but its null to Unity, treat it as gone
+        if (target is Component component && component == null)
+            target = null;
+
+        if (ReferenceEquals(target, currentTarget))
+            return;
+
+        currentTarget = target;
+        TargetChanged?.Invoke(currentTarget);
     }
 
     private void OnDestroy()
@@ -67,6 +110,22 @@ public class PlayerInteractor : MonoBehaviour
         IInteractable target = FindClosest();
         if (target != null)
             target.Interact(this);
+
+        // menu now open, hide the prompt
+        SetTarget(null);
+    }
+
+    // first keyboard key bound to the action
+    private static string ReadKeyName(InputAction action, string fallback)
+    {
+        foreach (InputBinding binding in action.bindings)
+        {
+            string path = binding.effectivePath;
+            if (!binding.isComposite && !string.IsNullOrEmpty(path) && path.StartsWith("<Keyboard>"))
+                return InputControlPath.ToHumanReadableString(path, InputControlPath.HumanReadableStringOptions.OmitDevice);
+        }
+
+        return fallback;
     }
 
     /*

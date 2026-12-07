@@ -292,7 +292,7 @@ public class InventoryUI : MonoBehaviour
 
     // forward drag events to the controller
 
-    public void BeginItemDrag(ItemStack stack, PointerEventData eventData) => dragController.BeginDrag(this, stack, eventData);
+    public void BeginItemDrag(ItemStack stack, PointerEventData eventData, int amount) => dragController.BeginDrag(this, stack, eventData, amount);
 
     public void UpdateDrag(PointerEventData eventData) => dragController.UpdateDrag(eventData);
 

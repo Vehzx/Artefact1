@@ -1,6 +1,8 @@
 // anything the player can press interact on
-// chests now, doors / NPCs / levers later can use the same interface
 public interface IInteractable
 {
+    // on screen prompt
+    string Prompt { get; }
+
     void Interact(PlayerInteractor interactor);
 }

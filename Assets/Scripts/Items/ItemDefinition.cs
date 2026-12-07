@@ -50,7 +50,6 @@ public class ItemDefinition : ScriptableObject
         // show the real stack limit in the inspector for multi cell items
         if (size != Vector2Int.one && maxStack != 1)
         {
-            Debug.LogWarning($"'{name}' is bigger than 1x1 so it cannot stack, max stack set to 1", this);
             maxStack = 1;
         }
     }
